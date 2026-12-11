@@ -128,7 +128,10 @@ public class ChunkVisitor extends StandardChunkVisitor {
 
     /** Called when hitting the end of a block (determined by the chunkEndPredicate) */
     public void chunkEnd(@NonNull FlowNode endNode, @CheckForNull FlowNode afterBlock, @NonNull ForkScanner scanner) {
-        super.chunkEnd(endNode, afterBlock, scanner);
+        // The initial callback can visit a finished branch instead of the active head selected by parallelEnd.
+        if (afterBlock != null || chunk.getLastNode() == null) {
+            super.chunkEnd(endNode, afterBlock, scanner);
+        }
 
         // Reset the stage internal state to start here
         stageContents.clear();

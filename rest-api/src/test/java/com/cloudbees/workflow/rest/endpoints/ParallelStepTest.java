@@ -27,11 +27,15 @@ import com.cloudbees.workflow.rest.external.RunExt;
 import com.cloudbees.workflow.rest.external.StageNodeExt;
 import com.cloudbees.workflow.rest.external.StatusExt;
 import com.cloudbees.workflow.util.JSONReadWrite;
-import org.htmlunit.Page;
+import hudson.AbortException;
+import hudson.model.Result;
 import hudson.model.queue.QueueTaskFuture;
+import org.htmlunit.Page;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
+import org.jenkinsci.plugins.workflow.cps.CpsFlowExecution;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.jenkinsci.plugins.workflow.test.steps.SemaphoreStep;
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;
@@ -163,6 +167,64 @@ public class ParallelStepTest {
         Assert.assertEquals("ParallelStage2", runExt.getStages().get(2).getName());
         Assert.assertEquals("ParallelStage3", runExt.getStages().get(3).getName());
         Assert.assertEquals("SerialEndStage", runExt.getStages().get(4).getName());
+    }
+
+    @Test
+    public void runningStageOutlivesCompletedParallelBranch() throws Exception {
+        WorkflowRun run = startParallelStage();
+        String jobRunsUrl = run.getParent().getUrl() + "wfapi/runs/";
+
+        StageNodeExt waiting = getRunExt(jobRunsUrl).getStages().get(0);
+        Assert.assertEquals("Deploy", waiting.getName());
+        Assert.assertEquals(StatusExt.IN_PROGRESS, waiting.getStatus());
+        Thread.sleep(100);
+        StageNodeExt stillWaiting = getRunExt(jobRunsUrl).getStages().get(0);
+        Assert.assertEquals(StatusExt.IN_PROGRESS, stillWaiting.getStatus());
+        Assert.assertTrue(stillWaiting.getDurationMillis() > waiting.getDurationMillis());
+
+        SemaphoreStep.success("web-api/1", null);
+        SemaphoreStep.waitForStart("frontend/1", run);
+        Assert.assertEquals(StatusExt.IN_PROGRESS, getRunExt(jobRunsUrl).getStages().get(0).getStatus());
+
+        SemaphoreStep.success("frontend/1", null);
+        jenkinsRule.assertBuildStatusSuccess(jenkinsRule.waitForCompletion(run));
+        StageNodeExt finished = getRunExt(jobRunsUrl).getStages().get(0);
+        Assert.assertEquals(StatusExt.SUCCESS, finished.getStatus());
+        Assert.assertTrue(finished.getDurationMillis() >= stillWaiting.getDurationMillis());
+    }
+
+    @Test
+    public void nestedParallelFailureFailsStage() throws Exception {
+        WorkflowRun run = startParallelStage();
+        SemaphoreStep.success("web-api/1", null);
+        SemaphoreStep.waitForStart("frontend/1", run);
+        SemaphoreStep.failure("frontend/1", new AbortException("Frontend failed"));
+
+        jenkinsRule.assertBuildStatus(Result.FAILURE, jenkinsRule.waitForCompletion(run));
+        RunExt result = getRunExt(run.getParent().getUrl() + "wfapi/runs/");
+        Assert.assertEquals(StatusExt.FAILED, result.getStages().get(0).getStatus());
+    }
+
+    private WorkflowRun startParallelStage() throws Exception {
+        WorkflowJob job = jenkinsRule.jenkins.createProject(WorkflowJob.class, "Parallel deployment");
+        job.setDefinition(new CpsFlowDefinition("""
+                stage('Deploy') {
+                    parallel(
+                        webApi: {
+                            semaphore 'web-api'
+                            parallel(frontend: { semaphore 'frontend' }, admin: { echo 'Admin deployed' })
+                        },
+                        scheduledJobs: { semaphore 'scheduled-jobs' }
+                    )
+                }
+                """, true));
+
+        WorkflowRun run = job.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("web-api/1", run);
+        SemaphoreStep.waitForStart("scheduled-jobs/1", run);
+        SemaphoreStep.success("scheduled-jobs/1", null);
+        ((CpsFlowExecution) run.getExecution()).waitForSuspension();
+        return run;
     }
 
     private RunExt getRunExt(String jobRunsUrl) throws Exception {
