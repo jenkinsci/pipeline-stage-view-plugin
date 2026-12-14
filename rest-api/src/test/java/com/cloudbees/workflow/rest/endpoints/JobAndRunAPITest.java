@@ -71,6 +71,32 @@ public class JobAndRunAPITest {
     public void after() {
         // Restore property to the default value after tests
         clearProperty(JobExt.MAX_RUNS_PER_JOB_PROPERTY_NAME);
+        clearProperty(RunExt.MAX_ARTIFACTS_COUNT_PROPERTY_NAME);
+    }
+
+    @Issue("JENKINS-76172")
+    @Test
+    public void artifactsEndpointHonoursMaxArtifactsCount() throws Exception {
+        WorkflowJob job = jenkinsRule.jenkins.createProject(WorkflowJob.class, "Many artifacts");
+        job.setDefinition(new CpsFlowDefinition("" +
+                "node {\n" +
+                "  writeFile file: 'a.txt', text: 'a'\n" +
+                "  writeFile file: 'b.txt', text: 'b'\n" +
+                "  writeFile file: 'c.txt', text: 'c'\n" +
+                "  archiveArtifacts '*.txt'\n" +
+                "}", true));
+        jenkinsRule.buildAndAssertSuccess(job);
+        JenkinsRule.WebClient webClient = jenkinsRule.createWebClient();
+
+        Assert.assertEquals(3, getArtifacts(job, webClient).length);
+
+        setProperty(RunExt.MAX_ARTIFACTS_COUNT_PROPERTY_NAME, "2");
+        Assert.assertEquals(2, getArtifacts(job, webClient).length);
+    }
+
+    private BuildArtifactExt[] getArtifacts(WorkflowJob job, JenkinsRule.WebClient webClient) throws IOException, SAXException {
+        Page page = webClient.goTo(job.getUrl() + "1/wfapi/artifacts", "application/json");
+        return new JSONReadWrite().fromString(page.getWebResponse().getContentAsString(), BuildArtifactExt[].class);
     }
 
     @Test

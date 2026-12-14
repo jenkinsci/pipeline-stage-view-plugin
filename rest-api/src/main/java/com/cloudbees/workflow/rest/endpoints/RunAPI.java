@@ -177,7 +177,9 @@ public class RunAPI extends AbstractWorkflowRunActionHandler {
     @ServeJson
     public List<BuildArtifactExt> doArtifacts() {
         List<BuildArtifactExt> artifactExts = new ArrayList<>();
-        List<Run<WorkflowJob, WorkflowRun>.Artifact> artifacts = getRun().getArtifacts();
+        int maxArtifactsCount = Integer.getInteger(RunExt.MAX_ARTIFACTS_COUNT_PROPERTY_NAME, RunExt.MAX_ARTIFACTS_COUNT_DEFAULT);
+        // Stop listing once the limit is reached, so a huge archive (or a symbolic link loop in it) stays cheap.
+        List<Run<WorkflowJob, WorkflowRun>.Artifact> artifacts = getRun().getArtifactsUpTo(maxArtifactsCount);
 
         if (artifacts != null && !artifacts.isEmpty()) {
             for (Run<WorkflowJob, WorkflowRun>.Artifact artifact : artifacts) {

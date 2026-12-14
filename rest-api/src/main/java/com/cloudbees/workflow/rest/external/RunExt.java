@@ -50,6 +50,10 @@ import java.util.concurrent.TimeoutException;
  */
 public class RunExt {
 
+    /** System property limiting how many artifacts {@code /wfapi/artifacts} lists for a run. */
+    public static final String MAX_ARTIFACTS_COUNT_PROPERTY_NAME = RunExt.class.getName() + ".maxArtifactsCount";
+    public static final int MAX_ARTIFACTS_COUNT_DEFAULT = 100;
+
     private RunLinks _links;
     private String id;
     private String name;
